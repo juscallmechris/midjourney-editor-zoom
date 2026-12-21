@@ -5,7 +5,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.3.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -30,6 +30,21 @@
     var h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
     return w > 0 && h > 0 ? w * h : 0;
   }
+  function editorPage() {
+    // /jobs/... is the image view with the Edit panel; /edit is the editor itself.
+    return /^\/(jobs|edit)(\/|$)|edit/i.test(location.pathname);
+  }
+  // A canvas (e.g. the selection mask) showed up over the editor but outside what we zoom.
+  function strayCanvas() {
+    var c = clipRect(), cs = document.querySelectorAll('canvas');
+    for (var i = 0; i < cs.length; i++) {
+      if (stage.contains(cs[i]) || (bar && bar.contains(cs[i]))) continue;
+      var r = visible(cs[i]);
+      if (r && area(r) >= MIN_CANVAS_AREA && overlap(r, c) > 0.5 * area(r) &&
+          getComputedStyle(cs[i]).pointerEvents !== 'none') return true;
+    }
+    return false;
+  }
   function findEditor() {
     var best = null, bestA = 0, bestR = null;
     var canvases = document.querySelectorAll('canvas');
@@ -41,6 +56,18 @@
       // Skip decorative canvases you can't interact with (animated page backdrops etc.).
       if (getComputedStyle(canvases[i]).pointerEvents === 'none') continue;
       if (a > bestA) { best = canvases[i]; bestA = a; bestR = r; }
+    }
+    if ((!best || bestA < MIN_CANVAS_AREA) && editorPage()) {
+      // Midjourney's editor shows the photo as a plain <img> until you start selecting;
+      // on editor pages, zoom the largest photo too.
+      best = null; bestA = 0;
+      var imgs = document.querySelectorAll('img');
+      for (var k = 0; k < imgs.length; k++) {
+        var ir = visible(imgs[k]);
+        if (!ir) continue;
+        var ia = area(ir);
+        if (ia > bestA) { best = imgs[k]; bestA = ia; bestR = ir; }
+      }
     }
     if (!best || bestA < MIN_CANVAS_AREA) return null;
 
@@ -160,7 +187,7 @@
     }
     var big = 0, imgs = document.querySelectorAll('img');
     for (var j = 0; j < imgs.length; j++) { var ir = imgs[j].getBoundingClientRect(); if (ir.width * ir.height > MIN_CANVAS_AREA) big++; }
-    lines.push('Large images: ' + big + ' of ' + imgs.length);
+    lines.push('Large images: ' + big + ' of ' + imgs.length + ', editor page: ' + (editorPage() ? 'yes' : 'no'));
     return lines.join('\n');
   }
 
@@ -420,7 +447,26 @@
         setIdle(false);
         apply();
       }
-    } else if (s !== 1 && stage.style.getPropertyValue('scale') !== String(s)) {
+    } else if (s === 1) {
+      // Not zoomed: follow the editor as it changes (e.g. photo -> selection canvas).
+      var f = findEditor();
+      if (f && (f.stage !== stage || f.clip !== clip)) { stage = f.stage; clip = f.clip; apply(); }
+    } else if (strayCanvas()) {
+      // A new layer (e.g. the selection mask) appeared outside the zoomed part. Re-detect so it
+      // zooms together with the photo, and keep the same zoom level and spot.
+      var c = clipRect(), r = stage.getBoundingClientRect();
+      var cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+      var fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height, keep = s;
+      reset();
+      tick();
+      if (stage) {
+        var r2 = stage.getBoundingClientRect();
+        var px = r2.left + fx * r2.width, py = r2.top + fy * r2.height;
+        zoomAt(keep, px, py);
+        tx += cx - px; ty += cy - py;
+        clampPan(); apply();
+      }
+    } else if (stage.style.getPropertyValue('scale') !== String(s)) {
       apply(); // the site rewrote the element's style; put the zoom back
     }
   }

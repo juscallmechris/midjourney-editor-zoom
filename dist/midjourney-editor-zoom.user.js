@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Midjourney Editor Zoom
-// @version      1.0.0
-// @description  Deep zoom (up to 1600%) and pan for Midjourney's image editor, so you can mask and erase fine details.
+// @version      1.1.0
+// @description  Deep zoom (up to 1600%) and pan for Midjourney's image editor, plus pinch-to-zoom on iPad, so you can mask and erase fine details.
 // @match        https://www.midjourney.com/*
 // @match        https://midjourney.com/*
 // @match        https://alpha.midjourney.com/*
 // @run-at       document-idle
-// @inject-into  page
+// @inject-into  content
+// @noframes
 // @grant        none
 // @updateURL    https://raw.githubusercontent.com/juscallmechris/midjourney-editor-zoom/main/dist/midjourney-editor-zoom.meta.js
 // @downloadURL  https://raw.githubusercontent.com/juscallmechris/midjourney-editor-zoom/main/dist/midjourney-editor-zoom.user.js
@@ -19,7 +20,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -28,7 +29,7 @@
   var clipOld = null; // clip's original inline overflow
   var s = 1, tx = 0, ty = 0;
   var spaceDown = false, pan = null;
-  var bar, pct;
+  var bar, pct, fingerBtn;
 
   // ---------- finding the editor ----------
   function visible(el) {
@@ -134,19 +135,13 @@
   function clipRect() { return (clip || stage).getBoundingClientRect(); }
 
   function clampPan() {
-    // Keep the zoomed image covering the editor area as long as it is big enough to.
+    // Don't let the image be dragged away: it always stays over the middle of the editor area.
+    // (Looser than "always cover the area", so zooming in near an edge keeps that spot under the cursor.)
     var c = clipRect();
     var r = stage.getBoundingClientRect();
-    var dx = 0, dy = 0;
-    if (r.width >= c.width) {
-      if (r.left > c.left) dx = c.left - r.left;
-      else if (r.right < c.right) dx = c.right - r.right;
-    }
-    if (r.height >= c.height) {
-      if (r.top > c.top) dy = c.top - r.top;
-      else if (r.bottom < c.bottom) dy = c.bottom - r.bottom;
-    }
-    tx += dx; ty += dy;
+    var mx = c.left + c.width / 2, my = c.top + c.height / 2;
+    if (r.left > mx) tx -= r.left - mx; else if (r.right < mx) tx += mx - r.right;
+    if (r.top > my) ty -= r.top - my; else if (r.bottom < my) ty += my - r.bottom;
   }
 
   function reset() {
@@ -182,6 +177,10 @@
       '#mjz-bar button:hover{background:rgba(255,255,255,.2)}' +
       '#mjz-bar .mjz-pct{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}' +
       '#mjz-bar .mjz-help{font-size:12px;opacity:.75;padding:0 4px}' +
+      '#mjz-bar .mjz-touch{display:none}' +
+      '@media (pointer:coarse){#mjz-bar{gap:6px;padding:8px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}' +
+      '#mjz-bar button{min-width:44px;height:44px;line-height:44px;font-size:16px}' +
+      '#mjz-bar .mjz-touch{display:inline-block}#mjz-bar .mjz-mouse{display:none}}' +
       '.mjz-grab,.mjz-grab *{cursor:grab!important}.mjz-grabbing,.mjz-grabbing *{cursor:grabbing!important}';
     document.documentElement.appendChild(css);
 
@@ -194,11 +193,16 @@
     var help = document.createElement('span');
     help.className = 'mjz-help';
     help.textContent = 'Wheel: zoom · Space+drag: move';
+    help.classList.add('mjz-mouse');
+    fingerBtn = btn('', 'What one finger does on the image', function () { setFingerMove(!fingerMove); });
+    fingerBtn.classList.add('mjz-touch');
+    setFingerMove(fingerMove);
     bar.append(
       btn('−', 'Zoom out ( - )', function () { zoomAt(s / STEP); }),
       pct,
       btn('+', 'Zoom in ( + )', function () { zoomAt(s * STEP); }),
       btn('Fit', 'Back to normal size ( 0 )', reset),
+      fingerBtn,
       help
     );
     pct.title = 'Click for 400%';
@@ -254,7 +258,7 @@
   // Panning: Space + drag, or drag with the middle mouse button.
   // While panning, the site never sees the pointer, so nothing gets painted.
   function onDown(e) {
-    if (!overEditor(e)) return;
+    if (e.pointerType === 'touch' || !overEditor(e)) return;
     if (!(spaceDown || e.button === 1)) return;
     block(e);
     if (e.type === 'pointerdown' || (e.type === 'mousedown' && !pan)) {
@@ -283,6 +287,105 @@
   ['pointerup', 'pointercancel', 'mouseup'].forEach(function (t) { window.addEventListener(t, onUp, true); });
   window.addEventListener('auxclick', function (e) { if (e.button === 1 && overEditor(e)) block(e); }, true);
   window.addEventListener('click', function (e) { if (spaceDown && overEditor(e)) block(e); }, true);
+
+
+  // ---------- touch (iPad / iPhone) ----------
+  // Two fingers: pinch to zoom and drag to move. One finger keeps painting,
+  // unless "Finger: move" is on (turned on by itself once an Apple Pencil is used),
+  // in which case the Pencil paints and fingers only zoom and move.
+  var fingerMove = false;
+  try { fingerMove = localStorage.getItem('mjz-finger-move') === '1'; } catch (_) {}
+  function setFingerMove(on) {
+    fingerMove = on;
+    try { localStorage.setItem('mjz-finger-move', on ? '1' : '0'); } catch (_) {}
+    if (fingerBtn) {
+      fingerBtn.textContent = on ? 'Finger: move' : 'Finger: paint';
+      fingerBtn.title = on ? 'One finger moves the image; the Pencil paints. Tap to let fingers paint.'
+        : 'One finger paints; two fingers zoom and move. Tap to make fingers move only.';
+    }
+  }
+
+  var touches = new Map(); // pointerId -> {x, y, target}
+  var gesture = null;      // {cx, cy, d} of the last frame while zooming/moving
+  var endingSite = false;  // true while we hand the site its own pointerup
+  var swallowed = new Set(); // touch pointers the site must not see anymore
+
+  function centroid() {
+    var x = 0, y = 0, n = 0, pts = [];
+    touches.forEach(function (t) { x += t.x; y += t.y; n++; pts.push(t); });
+    var d = n >= 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+    return { cx: x / n, cy: y / n, d: d };
+  }
+  function endSitePointer(id, t) {
+    // The first finger already reached the editor as a brush stroke; end it there.
+    endingSite = true;
+    try {
+      t.target.dispatchEvent(new PointerEvent('pointerup', {
+        pointerId: id, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true,
+        clientX: t.x, clientY: t.y, button: 0, buttons: 0
+      }));
+    } catch (_) {}
+    endingSite = false;
+  }
+  function startGesture() {
+    gesture = centroid();
+    touches.forEach(function (t, id) {
+      if (!swallowed.has(id)) { endSitePointer(id, t); swallowed.add(id); }
+    });
+  }
+
+  window.addEventListener('pointerdown', function (e) {
+    if (e.pointerType === 'pen' && !fingerMove && stage && overEditor(e)) setFingerMove(true);
+    if (e.pointerType !== 'touch' || !stage) return;
+    if (!gesture && !overEditor(e)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY, target: e.target });
+    if (gesture || fingerMove || touches.size >= 2) {
+      block(e);
+      swallowed.add(e.pointerId);
+      startGesture();
+    }
+  }, true);
+
+  window.addEventListener('pointermove', function (e) {
+    if (e.pointerType !== 'touch' || !touches.has(e.pointerId)) return;
+    var t = touches.get(e.pointerId);
+    t.x = e.clientX; t.y = e.clientY;
+    if (!gesture) return;
+    block(e);
+    var c = centroid();
+    if (gesture.d > 0 && c.d > 0) zoomAt(s * (c.d / gesture.d), gesture.cx, gesture.cy);
+    if (stage && s > 1) {
+      tx += c.cx - gesture.cx; ty += c.cy - gesture.cy;
+      clampPan(); apply();
+    }
+    gesture = c;
+  }, true);
+
+  function touchEnd(e) {
+    if (e.pointerType !== 'touch' || endingSite) return;
+    var was = swallowed.has(e.pointerId);
+    touches.delete(e.pointerId);
+    swallowed.delete(e.pointerId);
+    if (was) block(e);
+    if (touches.size === 0) gesture = null;
+    else if (gesture) gesture = centroid(); // a finger lifted: keep going without a jump
+  }
+  window.addEventListener('pointerup', touchEnd, true);
+  window.addEventListener('pointercancel', touchEnd, true);
+
+  // Keep the site's own touch handlers and Safari's page zoom out of the way during a gesture.
+  function touchBlock(e) {
+    if (!stage || (bar && bar.contains(e.target))) return;
+    var multi = e.touches && e.touches.length >= 2;
+    if (gesture || multi || (fingerMove && e.type === 'touchstart' && overEditor(e.touches[0]))) block(e);
+  }
+  ['touchstart', 'touchmove'].forEach(function (t) {
+    window.addEventListener(t, touchBlock, { capture: true, passive: false });
+  });
+  window.addEventListener('touchend', function (e) { if (gesture || swallowed.size) block(e); }, true);
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) {
+    window.addEventListener(t, function (e) { if (stage) e.preventDefault(); }, { capture: true, passive: false });
+  });
 
   // ---------- keep up with the page ----------
   function tick() {

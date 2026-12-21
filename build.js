@@ -1,4 +1,4 @@
-// Builds dist/midjourney-editor-zoom.user.js (Tampermonkey / Violentmonkey) from the extension files.
+// Builds dist/midjourney-editor-zoom.user.js (iPad Safari Userscripts app, Tampermonkey, Violentmonkey) from the extension files.
 const fs = require('fs');
 const path = require('path');
 const ext = path.join(__dirname, 'extension');
@@ -14,7 +14,8 @@ const header = `// ==UserScript==
 // @description  ${manifest.description}
 ${matches}
 // @run-at       document-idle
-// @inject-into  page
+// @inject-into  content
+// @noframes
 // @grant        none
 // @updateURL    ${RAW}/midjourney-editor-zoom.meta.js
 // @downloadURL  ${RAW}/midjourney-editor-zoom.user.js

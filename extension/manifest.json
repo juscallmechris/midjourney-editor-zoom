@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Midjourney Editor Zoom",
+  "version": "1.0.0",
+  "description": "Deep zoom (up to 1600%) and pan for Midjourney's image editor, so you can mask and erase fine details.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.midjourney.com/*", "https://midjourney.com/*", "https://alpha.midjourney.com/*"],
+      "js": ["app.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

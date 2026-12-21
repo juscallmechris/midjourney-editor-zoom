@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+- Brush size: slider plus ◦ / ● buttons in the toolbar, and [ / ] keys on PC. It drives Midjourney's own brush size control, which appears after tapping Select.
+- Before: hold the button (or hold \ on PC) to see the original photo in place, with the selection hidden.
+- Undo / Redo buttons; on iPad, a quick two-finger tap undoes.
+- Saved prompts: chips above the "Describe changes" box. ☆ Save prompt stores what's typed; tap a chip to reuse it; × removes it.
+- Full screen (⛶): hides Midjourney's left sidebar and uses the browser's full screen where allowed. Remembered between visits.
+- Mini-map in the top-left of the photo while zoomed in; tap or drag on it to jump around.
+- Toolbar moved to the bottom middle of the photo area so it doesn't cover Midjourney's panels.
+- Starting a pinch now cancels the first finger's stroke instead of finishing it, so fewer stray dots.
+
 ## 1.3.0
 - Finds the editor even before you tap Select: on editor pages (/jobs, /edit) the photo is a plain image, not a canvas, so the largest photo is zoomed too.
 - When Select adds its mask layer while you're zoomed in, the mask joins the zoom and you stay at the same zoom level and spot.

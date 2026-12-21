@@ -15,6 +15,14 @@ Deep zoom (up to 1600%) and pan for Midjourney's image editor on midjourney.com,
 
 Keys do nothing while you're typing in the prompt box. The script only changes how the editor is shown in your browser; it never submits or sends anything.
 
+## Extra tools (toolbar)
+- **◦ slider ●**: brush size (PC: **[** and **]**). Works once Midjourney's Select brush is open.
+- **↶ ↷**: undo / redo. iPad: quick **two-finger tap** to undo.
+- **Before**: hold to see the original photo (PC: hold **\\**).
+- **⛶**: full screen, hides the left sidebar.
+- **Saved prompts**: chips above the "Describe changes" box. ☆ Save prompt, tap to reuse, × to remove.
+- **Mini-map**: shows where you are while zoomed in; tap or drag on it to move.
+
 ## Install on a computer (Chrome or Edge)
 1. Download and unzip `midjourney-editor-zoom-chrome.zip` (or use the `extension` folder of this repo).
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the unzipped folder.

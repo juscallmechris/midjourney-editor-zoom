@@ -5,7 +5,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.3.0';
+  var VERSION = '1.4.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -125,6 +125,8 @@
       }
     }
     if (pct) pct.textContent = Math.round(s * 100) + '%';
+    if (s <= 1) mapSrc = '';
+    updateMap();
   }
 
   function zoomAt(newS, cx, cy) {
@@ -259,6 +261,7 @@
     pct.style.cursor = 'pointer';
     pct.addEventListener('click', function (e) { e.stopPropagation(); zoomAt(s === 4 ? 1 : 4); });
     document.documentElement.appendChild(bar);
+    buildExtras();
   }
 
   // ---------- input ----------
@@ -270,7 +273,7 @@
     if (!stage) return false;
     var c = clipRect();
     return e.clientX >= c.left && e.clientX <= c.right && e.clientY >= c.top && e.clientY <= c.bottom &&
-      !(bar && bar.contains(e.target));
+      !(e.target && ours(e.target));
   }
   function block(e) { e.preventDefault(); e.stopImmediatePropagation(); }
 
@@ -369,16 +372,22 @@
   function endSitePointer(id, t) {
     // The first finger already reached the editor as a brush stroke; end it there.
     endingSite = true;
-    try {
-      t.target.dispatchEvent(new PointerEvent('pointerup', {
-        pointerId: id, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true,
-        clientX: t.x, clientY: t.y, button: 0, buttons: 0
-      }));
-    } catch (_) {}
+    // pointercancel first, so editors that drop cancelled strokes don't leave a dot.
+    ['pointercancel', 'pointerup'].forEach(function (type) {
+      try {
+        t.target.dispatchEvent(new PointerEvent(type, {
+          pointerId: id, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true,
+          clientX: t.x, clientY: t.y, button: 0, buttons: 0
+        }));
+      } catch (_) {}
+    });
     endingSite = false;
   }
+  var tap = null; // two-finger tap to undo: {t0, x, y, max, moved}
   function startGesture() {
     gesture = centroid();
+    if (!tap) tap = { t0: Date.now(), x: gesture.cx, y: gesture.cy, d: gesture.d, max: 0, moved: false };
+    tap.max = Math.max(tap.max, touches.size);
     touches.forEach(function (t, id) {
       if (!swallowed.has(id)) { endSitePointer(id, t); swallowed.add(id); }
     });
@@ -403,6 +412,7 @@
     if (!gesture) return;
     block(e);
     var c = centroid();
+    if (tap && (Math.hypot(c.cx - tap.x, c.cy - tap.y) > 10 || (tap.d && Math.abs(c.d - tap.d) > 12))) tap.moved = true;
     if (gesture.d > 0 && c.d > 0) zoomAt(s * (c.d / gesture.d), gesture.cx, gesture.cy);
     if (stage && s > 1) {
       tx += c.cx - gesture.cx; ty += c.cy - gesture.cy;
@@ -417,7 +427,10 @@
     touches.delete(e.pointerId);
     swallowed.delete(e.pointerId);
     if (was) block(e);
-    if (touches.size === 0) gesture = null;
+    if (touches.size === 0) {
+      if (tap && tap.max === 2 && !tap.moved && Date.now() - tap.t0 < 350) undo();
+      gesture = null; tap = null;
+    }
     else if (gesture) gesture = centroid(); // a finger lifted: keep going without a jump
   }
   window.addEventListener('pointerup', touchEnd, true);
@@ -436,6 +449,402 @@
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) {
     window.addEventListener(t, function (e) { if (stage) e.preventDefault(); }, { capture: true, passive: false });
   });
+
+  // =====================================================================
+  // ---------- extras: brush size, compare, undo/redo, saved prompts, full screen, mini-map ----------
+  // These work by finding Midjourney's own controls on the page. If one can't be found,
+  // its button is greyed out, and hovering/long-pressing it says so.
+
+  function isVisible(el) { return !!(el && el.isConnected && visible(el)); }
+  function labelOf(el) {
+    return ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' +
+      (el.textContent || '')).trim().toLowerCase();
+  }
+  function ours(el) { return !!(el.closest && el.closest('#mjz-bar,#mjz-prompts,#mjz-map,#mjz-info')); }
+
+  // --- brush size ---
+  function findBrushSlider() {
+    var cands = [].slice.call(document.querySelectorAll('input[type=range],[role=slider]'))
+      .filter(function (el) { return !ours(el) && isVisible(el); });
+    if (!cands.length) return null;
+    for (var i = 0; i < cands.length; i++) {
+      var p = cands[i], txt = '';
+      for (var up = 0; up < 4 && p; up++, p = p.parentElement) txt += ' ' + labelOf(p);
+      if (/brush|size/.test(txt)) return cands[i];
+    }
+    return cands.length === 1 ? cands[0] : null;
+  }
+  function sliderInfo(el) {
+    if (el.tagName === 'INPUT') return { min: +el.min || 0, max: +(el.max || 100), val: +el.value, step: +el.step || 1 };
+    return { min: +(el.getAttribute('aria-valuemin') || 0), max: +(el.getAttribute('aria-valuemax') || 100),
+      val: +(el.getAttribute('aria-valuenow') || 0), step: 1 };
+  }
+  function setSlider(el, v) {
+    var inf = sliderInfo(el);
+    v = Math.min(inf.max, Math.max(inf.min, v));
+    if (el.tagName === 'INPUT') {
+      var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, String(v));
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      // Custom sliders (role=slider) follow the arrow keys.
+      var n = Math.round(Math.abs(v - inf.val) / inf.step), key = v > inf.val ? 'ArrowRight' : 'ArrowLeft';
+      for (var i = 0; i < n && i < 200; i++) {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: key, code: key, bubbles: true, cancelable: true }));
+      }
+    }
+  }
+  function nudgeBrush(dir) {
+    var el = findBrushSlider();
+    if (!el) { flash(brushWrap, 'Open Select first: the brush size control appears there'); return; }
+    var inf = sliderInfo(el);
+    var step = Math.max(inf.step, Math.round((inf.max - inf.min) / 20 / inf.step) * inf.step);
+    setSlider(el, inf.val + dir * step);
+    syncBrush();
+  }
+  var brushWrap, brushRange;
+  function syncBrush() {
+    if (!brushWrap) return;
+    var el = findBrushSlider();
+    brushWrap.classList.toggle('mjz-off', !el);
+    if (el && document.activeElement !== brushRange) {
+      var inf = sliderInfo(el);
+      brushRange.min = inf.min; brushRange.max = inf.max; brushRange.step = inf.step; brushRange.value = inf.val;
+    }
+  }
+
+  // --- undo / redo ---
+  function findButton(re, notRe) {
+    var bs = document.querySelectorAll('button,[role=button]');
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i];
+      if (ours(b) || !isVisible(b)) continue;
+      var l = labelOf(b);
+      if (re.test(l) && !(notRe && notRe.test(l))) return b;
+    }
+    return null;
+  }
+  var isMac = /Mac|iPhone|iPad/.test(navigator.platform) || /Macintosh/.test(navigator.userAgent);
+  function sendKey(key, shift) {
+    var opts = { key: key, code: 'Key' + key.toUpperCase(), bubbles: true, cancelable: true,
+      shiftKey: !!shift, ctrlKey: !isMac, metaKey: isMac };
+    var t = (stage && stage.querySelector('canvas')) || document.activeElement || document.body;
+    t.dispatchEvent(new KeyboardEvent('keydown', opts));
+    t.dispatchEvent(new KeyboardEvent('keyup', opts));
+  }
+  function undo() {
+    var b = findButton(/\bundo\b/);
+    if (b) b.click(); else sendKey('z');
+  }
+  function redo() {
+    var b = findButton(/\bredo\b/);
+    if (b) b.click(); else sendKey('z', true);
+  }
+
+  // --- before / after compare (hold) ---
+  // Remembers the first photo shown on each job page as the "original". While held, it is laid
+  // over the editor (and selection layers are hidden), so you see the before picture in place.
+  var originals = {}, compareImg = null, hiddenLayers = [];
+  function mainPhoto() {
+    if (!stage) return null;
+    var best = null, ba = 0, imgs = stage.querySelectorAll('img');
+    if (stage.tagName === 'IMG') return stage;
+    for (var i = 0; i < imgs.length; i++) { var a = area(imgs[i].getBoundingClientRect()); if (a > ba) { ba = a; best = imgs[i]; } }
+    return best;
+  }
+  function jobKey() { var m = location.pathname.match(/\/jobs\/([^/?#]+)/); return m ? m[1] : location.pathname; }
+  function rememberOriginal() {
+    var p = mainPhoto();
+    if (p && p.currentSrc && !originals[jobKey()]) originals[jobKey()] = p.currentSrc;
+  }
+  function compareOn() {
+    if (!stage || compareImg) return;
+    rememberOriginal();
+    stage.querySelectorAll('canvas').forEach(function (c) { hiddenLayers.push([c, c.style.visibility]); c.style.visibility = 'hidden'; });
+    var src = originals[jobKey()], p = mainPhoto();
+    if (src && p && p.currentSrc !== src) {
+      var r = p.getBoundingClientRect();
+      compareImg = document.createElement('img');
+      compareImg.src = src;
+      compareImg.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;object-fit:' +
+        (getComputedStyle(p).objectFit || 'fill') + ';left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+      // Keep the overlay inside the editor area.
+      var c = clipRect();
+      compareImg.style.clipPath = 'inset(' + Math.max(0, c.top - r.top) + 'px ' + Math.max(0, r.right - c.right) + 'px ' +
+        Math.max(0, r.bottom - c.bottom) + 'px ' + Math.max(0, c.left - r.left) + 'px)';
+      document.documentElement.appendChild(compareImg);
+    } else {
+      compareImg = document.createElement('span'); // nothing newer yet: just the selection is hidden
+    }
+    if (compareBtn) compareBtn.classList.add('mjz-on');
+  }
+  function compareOff() {
+    hiddenLayers.forEach(function (h) { h[0].style.visibility = h[1]; });
+    hiddenLayers = [];
+    if (compareImg) { compareImg.remove(); compareImg = null; }
+    if (compareBtn) compareBtn.classList.remove('mjz-on');
+  }
+  var compareBtn;
+  function holdButton(label, title, on, off) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.title = title;
+    var down = function (e) { e.preventDefault(); e.stopPropagation(); on(); };
+    var up = function (e) { e.stopPropagation(); off(); };
+    b.addEventListener('pointerdown', down);
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (t) { b.addEventListener(t, up); });
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    return b;
+  }
+
+  // --- full screen: hide Midjourney's left sidebar (and use the browser's full screen where allowed) ---
+  var fullOn = false, hiddenNav = null;
+  function findSidebar() {
+    var links = document.querySelectorAll('a,button');
+    for (var i = 0; i < links.length; i++) {
+      if (ours(links[i]) || !/^\s*explore\s*$/i.test(links[i].textContent || '')) continue;
+      var el = links[i], pick = null;
+      while (el && el !== document.body) {
+        var r = el.getBoundingClientRect();
+        if (r.width > innerWidth * 0.35) break;
+        if (r.height > innerHeight * 0.6) pick = el;
+        el = el.parentElement;
+      }
+      if (pick) return pick;
+    }
+    return null;
+  }
+  function setFull(on) {
+    fullOn = on;
+    try { localStorage.setItem('mjz-full', on ? '1' : '0'); } catch (_) {}
+    if (on) {
+      var nav = findSidebar();
+      if (nav && nav !== hiddenNav) { hiddenNav = nav; nav.style.setProperty('display', 'none', 'important'); }
+      var de = document.documentElement, req = de.requestFullscreen || de.webkitRequestFullscreen;
+      if (req && !(document.fullscreenElement || document.webkitFullscreenElement)) { try { var pr = req.call(de); if (pr && pr.catch) pr.catch(function () {}); } catch (_) {} }
+    } else {
+      if (hiddenNav) { hiddenNav.style.removeProperty('display'); hiddenNav = null; }
+      var ex = document.exitFullscreen || document.webkitExitFullscreen;
+      if (ex && (document.fullscreenElement || document.webkitFullscreenElement)) { try { var p2 = ex.call(document); if (p2 && p2.catch) p2.catch(function () {}); } catch (_) {} }
+    }
+    if (fullBtn) fullBtn.classList.toggle('mjz-on', on);
+    if (stage && s > 1) setTimeout(function () { clampPan(); apply(); }, 50);
+  }
+  var fullBtn;
+
+  // --- saved prompts (a row of chips above the "Describe changes" box) ---
+  var prompts = [];
+  try { prompts = JSON.parse(localStorage.getItem('mjz-prompts') || '[]'); } catch (_) {}
+  var promptBar = null;
+  function savePrompts() { try { localStorage.setItem('mjz-prompts', JSON.stringify(prompts)); } catch (_) {} }
+  function findEditBox() {
+    var tas = document.querySelectorAll('textarea,[contenteditable=true]');
+    var fallback = null;
+    for (var i = 0; i < tas.length; i++) {
+      var t = tas[i];
+      if (ours(t) || !isVisible(t)) continue;
+      var ph = (t.getAttribute('placeholder') || t.getAttribute('aria-label') || '').toLowerCase();
+      if (/describe|change|edit/.test(ph)) return t;
+      if (!/imagine/.test(ph) && stage && t.getBoundingClientRect().left >= clipRect().right - 5) fallback = t;
+    }
+    return fallback;
+  }
+  function boxText(t) { return t.tagName === 'TEXTAREA' ? t.value : t.textContent; }
+  function setBoxText(t, v) {
+    t.focus();
+    if (t.tagName === 'TEXTAREA') {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, v);
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      document.execCommand('selectAll'); document.execCommand('insertText', false, v);
+    }
+  }
+  function renderPrompts() {
+    promptBar.textContent = '';
+    var save = document.createElement('button');
+    save.type = 'button'; save.className = 'mjz-save'; save.textContent = '☆ Save prompt';
+    save.title = 'Save what is in the edit box for one-tap reuse';
+    save.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var t = findEditBox(), v = t && boxText(t).trim();
+      if (!v) { flash(save, 'Type a prompt in the edit box first'); return; }
+      prompts = [v].concat(prompts.filter(function (p) { return p !== v; })).slice(0, 20);
+      savePrompts(); renderPrompts();
+    });
+    promptBar.appendChild(save);
+    prompts.forEach(function (p, i) {
+      var chip = document.createElement('span');
+      chip.className = 'mjz-chip';
+      var use = document.createElement('button');
+      use.type = 'button'; use.textContent = p.length > 40 ? p.slice(0, 38) + '…' : p; use.title = p;
+      use.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); var t = findEditBox(); if (t) setBoxText(t, p); });
+      var del = document.createElement('button');
+      del.type = 'button'; del.className = 'mjz-del'; del.textContent = '×'; del.title = 'Remove this saved prompt';
+      del.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (confirm('Remove this saved prompt?\n\n' + p)) { prompts.splice(i, 1); savePrompts(); renderPrompts(); }
+      });
+      chip.append(use, del);
+      promptBar.appendChild(chip);
+    });
+  }
+  function placePrompts() {
+    var t = stage && findEditBox();
+    if (!t) { promptBar.hidden = true; return; }
+    var r = t.getBoundingClientRect(), box = r;
+    // Use the box's frame (the rounded panel around it) when it's just a little bigger than the text field.
+    var pr = t.parentElement && t.parentElement.getBoundingClientRect();
+    if (pr && pr.width >= r.width && pr.height < r.height * 3 + 80 && pr.top >= r.top - 80) box = pr;
+    promptBar.hidden = false;
+    promptBar.style.left = Math.max(4, box.left) + 'px';
+    promptBar.style.width = Math.max(160, box.width) + 'px';
+    promptBar.style.top = Math.max(4, box.top - promptBar.offsetHeight - 6) + 'px';
+  }
+
+  // --- mini-map ---
+  var map, mapView;
+  function mapSource() {
+    var p = mainPhoto();
+    if (p && p.currentSrc) return p.currentSrc;
+    var c = stage && (stage.tagName === 'CANVAS' ? stage : stage.querySelector('canvas'));
+    try { return c ? c.toDataURL('image/jpeg', 0.5) : ''; } catch (_) { return ''; }
+  }
+  var mapSrc = '';
+  function updateMap() {
+    if (!map) return;
+    if (!stage || s <= 1) { map.hidden = true; return; }
+    var c = clipRect(), r = stage.getBoundingClientRect();
+    var src = mapSrc || (mapSrc = mapSource());
+    var w = 140, h = Math.max(40, Math.round(w * r.height / r.width));
+    map.hidden = false;
+    map.style.width = w + 'px'; map.style.height = h + 'px';
+    map.style.left = (c.left + 10) + 'px'; map.style.top = (c.top + 10) + 'px';
+    map.style.backgroundImage = src ? 'url("' + src.replace(/"/g, '%22') + '")' : 'none';
+    var x0 = Math.max(0, (c.left - r.left) / r.width), y0 = Math.max(0, (c.top - r.top) / r.height);
+    var x1 = Math.min(1, (c.right - r.left) / r.width), y1 = Math.min(1, (c.bottom - r.top) / r.height);
+    mapView.style.left = (x0 * w) + 'px'; mapView.style.top = (y0 * h) + 'px';
+    mapView.style.width = Math.max(4, (x1 - x0) * w) + 'px'; mapView.style.height = Math.max(4, (y1 - y0) * h) + 'px';
+  }
+  function mapJump(e) {
+    // Tap or drag on the mini-map to move there.
+    var m = map.getBoundingClientRect(), r = stage.getBoundingClientRect(), c = clipRect();
+    var fx = (e.clientX - m.left) / m.width, fy = (e.clientY - m.top) / m.height;
+    tx += (c.left + c.width / 2) - (r.left + fx * r.width);
+    ty += (c.top + c.height / 2) - (r.top + fy * r.height);
+    clampPan(); apply();
+  }
+
+  // --- little helpers ---
+  function flash(el, msg) {
+    if (!el) return;
+    var old = el.title; el.title = msg;
+    var tip = document.createElement('div');
+    tip.className = 'mjz-tip'; tip.textContent = msg;
+    var r = el.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(innerWidth - 268, r.left)) + 'px';
+    tip.style.top = Math.max(8, r.top - 44) + 'px';
+    document.documentElement.appendChild(tip);
+    setTimeout(function () { tip.remove(); el.title = old; }, 2200);
+  }
+
+  var EXTRA_CSS =
+    '#mjz-bar{flex-wrap:wrap;max-width:min(560px,calc(100vw - 24px));justify-content:center}' +
+    '#mjz-bar .mjz-sep{width:1px;height:22px;background:rgba(255,255,255,.18);margin:0 2px}' +
+    '#mjz-bar .mjz-on{background:#e8533f!important}' +
+    '#mjz-bar .mjz-brush{display:inline-flex;align-items:center;gap:4px}' +
+    '#mjz-bar .mjz-brush input{width:90px;accent-color:#e8533f}' +
+    '#mjz-bar .mjz-off{opacity:.4}' +
+    '#mjz-bar.mjz-idle>.mjz-sep,#mjz-bar.mjz-idle>.mjz-brush{display:none!important}' +
+    '#mjz-prompts{position:fixed;z-index:2147483646;display:flex;flex-wrap:wrap;gap:6px;max-height:84px;overflow:auto;' +
+    'font:12px/1 system-ui,sans-serif}#mjz-prompts[hidden]{display:none!important}' +
+    '#mjz-prompts button{all:unset;cursor:pointer;padding:7px 10px;border-radius:14px;background:rgba(40,40,46,.95);color:#fff;' +
+    'box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap}' +
+    '#mjz-prompts .mjz-save{background:rgba(232,83,63,.9)}' +
+    '#mjz-prompts .mjz-chip{display:inline-flex}#mjz-prompts .mjz-chip>button:first-child{border-radius:14px 0 0 14px;padding-right:6px}' +
+    '#mjz-prompts .mjz-del{border-radius:0 14px 14px 0;padding-left:6px;opacity:.7}' +
+    '#mjz-map{position:fixed;z-index:2147483646;background:#222 center/100% 100% no-repeat;border:1px solid rgba(255,255,255,.5);' +
+    'border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.5);overflow:hidden;touch-action:none;cursor:pointer}' +
+    '#mjz-map[hidden]{display:none!important}' +
+    '#mjz-map>div{position:absolute;border:2px solid #e8533f;box-sizing:border-box;background:rgba(232,83,63,.15)}' +
+    '.mjz-tip{position:fixed;z-index:2147483647;max-width:260px;padding:8px 10px;border-radius:8px;background:#000;color:#fff;font:12px/1.3 system-ui,sans-serif}' +
+    '@media (pointer:coarse){#mjz-prompts button{padding:10px 12px;font-size:14px}#mjz-bar .mjz-brush input{width:120px}}';
+
+  function buildExtras() {
+    var st = document.createElement('style');
+    st.textContent = EXTRA_CSS;
+    document.documentElement.appendChild(st);
+
+    var sep = function () { var d = document.createElement('span'); d.className = 'mjz-sep'; return d; };
+    brushWrap = document.createElement('span');
+    brushWrap.className = 'mjz-brush';
+    brushWrap.title = 'Brush size ( [ and ] )';
+    brushRange = document.createElement('input');
+    brushRange.type = 'range';
+    brushRange.addEventListener('input', function (e) {
+      e.stopPropagation();
+      var el = findBrushSlider();
+      if (el) setSlider(el, +brushRange.value); else flash(brushWrap, 'Open Select first: the brush size control appears there');
+    });
+    ['pointerdown', 'mousedown', 'touchstart'].forEach(function (t) { brushRange.addEventListener(t, function (e) { e.stopPropagation(); }); });
+    brushWrap.append(btn('◦', 'Smaller brush ( [ )', function () { nudgeBrush(-1); }), brushRange,
+      btn('●', 'Bigger brush ( ] )', function () { nudgeBrush(1); }));
+
+    compareBtn = holdButton('Before', 'Hold to see the original ( hold \\ )', compareOn, compareOff);
+    fullBtn = btn('⛶', 'Full screen: hide the sidebar', function () { setFull(!fullOn); });
+
+    bar.append(sep(), brushWrap, sep(),
+      btn('↶', 'Undo', undo), btn('↷', 'Redo', redo),
+      compareBtn, fullBtn);
+
+    promptBar = document.createElement('div');
+    promptBar.id = 'mjz-prompts';
+    promptBar.hidden = true;
+    renderPrompts();
+    document.documentElement.appendChild(promptBar);
+
+    map = document.createElement('div');
+    map.id = 'mjz-map';
+    map.hidden = true;
+    mapView = document.createElement('div');
+    map.appendChild(mapView);
+    var dragging = false;
+    map.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); dragging = true; try { map.setPointerCapture(e.pointerId); } catch (_) {} mapJump(e); });
+    map.addEventListener('pointermove', function (e) { if (dragging) { e.stopPropagation(); mapJump(e); } });
+    map.addEventListener('pointerup', function () { dragging = false; });
+    document.documentElement.appendChild(map);
+
+    try { if (localStorage.getItem('mjz-full') === '1') fullOn = true; } catch (_) {}
+  }
+
+  function extrasTick() {
+    syncBrush();
+    if (stage) rememberOriginal();
+    placePrompts();
+    if (fullOn && stage && (!hiddenNav || !hiddenNav.isConnected)) { hiddenNav = null; var nav = findSidebar(); if (nav) { hiddenNav = nav; nav.style.setProperty('display', 'none', 'important'); } }
+    if (fullBtn) fullBtn.classList.toggle('mjz-on', fullOn);
+  }
+
+  // PC keys: [ ] brush size, hold \ to compare.
+  window.addEventListener('keydown', function (e) {
+    if (!stage || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '[') { block(e); nudgeBrush(-1); }
+    else if (e.key === ']') { block(e); nudgeBrush(1); }
+    else if (e.key === '\\') { block(e); if (!e.repeat) compareOn(); }
+  }, true);
+  window.addEventListener('keyup', function (e) { if (e.key === '\\') compareOff(); }, true);
+  window.addEventListener('blur', compareOff);
+  // =====================================================================
+
+  // Keep the toolbar at the bottom middle of the photo area, so it doesn't cover Midjourney's panels.
+  function positionBar() {
+    if (!bar) return;
+    if (!stage) { bar.style.left = ''; bar.style.right = ''; bar.style.bottom = ''; return; }
+    var c = clipRect();
+    var w = bar.offsetWidth;
+    bar.style.right = 'auto';
+    bar.style.left = Math.max(8, Math.min(innerWidth - w - 8, c.left + c.width / 2 - w / 2)) + 'px';
+    bar.style.bottom = Math.max(8, innerHeight - c.bottom + 8) + 'px';
+  }
 
   // ---------- keep up with the page ----------
   function tick() {
@@ -471,10 +880,12 @@
     }
   }
 
+  function fullTick() { tick(); extrasTick(); positionBar(); }
+
   function start() {
     buildBar();
-    tick();
-    setInterval(tick, 700);
+    fullTick();
+    setInterval(fullTick, 700);
     window.addEventListener('resize', function () { if (stage && s > 1) { clampPan(); apply(); } });
     console.log('[Midjourney Editor Zoom] v' + VERSION + ' loaded');
   }

@@ -5,7 +5,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -14,7 +14,7 @@
   var clipOld = null; // clip's original inline overflow
   var s = 1, tx = 0, ty = 0;
   var spaceDown = false, pan = null;
-  var bar, pct, fingerBtn;
+  var bar, pct, fingerBtn, info, statusBtn;
 
   // ---------- finding the editor ----------
   function visible(el) {
@@ -38,8 +38,8 @@
       var r = visible(canvases[i]);
       if (!r) continue;
       var a = area(r);
-      // Skip full-page background canvases (animated backdrops etc.).
-      if (a > 0.85 * innerWidth * innerHeight) continue;
+      // Skip decorative canvases you can't interact with (animated page backdrops etc.).
+      if (getComputedStyle(canvases[i]).pointerEvents === 'none') continue;
       if (a > bestA) { best = canvases[i]; bestA = a; bestR = r; }
     }
     if (!best || bestA < MIN_CANVAS_AREA) return null;
@@ -138,7 +138,30 @@
     if (stage) reset();
     stage = null; clip = null; clipOld = null;
     pan = null;
-    if (bar) bar.hidden = true;
+    setIdle(true);
+  }
+
+  // When no editor is found, the toolbar shrinks to one status button. Tapping it lists
+  // what the script sees on the page, so a screenshot tells us why the editor wasn't found.
+  function setIdle(idle) {
+    if (!bar) return;
+    bar.classList.toggle('mjz-idle', idle);
+    if (!idle && info) info.hidden = true;
+  }
+  function report() {
+    var lines = ['Midjourney Editor Zoom v' + VERSION, 'Page: ' + location.pathname,
+      'Screen: ' + innerWidth + '×' + innerHeight + ', touch: ' + (navigator.maxTouchPoints || 0)];
+    var cs = document.querySelectorAll('canvas');
+    lines.push('Canvases: ' + cs.length);
+    for (var i = 0; i < cs.length && i < 8; i++) {
+      var r = cs[i].getBoundingClientRect(), st = getComputedStyle(cs[i]);
+      lines.push(' • ' + Math.round(r.width) + '×' + Math.round(r.height) + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) +
+        (st.pointerEvents === 'none' ? ', no touch' : '') + (st.display === 'none' || st.visibility === 'hidden' ? ', hidden' : ''));
+    }
+    var big = 0, imgs = document.querySelectorAll('img');
+    for (var j = 0; j < imgs.length; j++) { var ir = imgs[j].getBoundingClientRect(); if (ir.width * ir.height > MIN_CANVAS_AREA) big++; }
+    lines.push('Large images: ' + big + ' of ' + imgs.length);
+    return lines.join('\n');
   }
 
   // ---------- toolbar ----------
@@ -163,6 +186,11 @@
       '#mjz-bar .mjz-pct{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}' +
       '#mjz-bar .mjz-help{font-size:12px;opacity:.75;padding:0 4px}' +
       '#mjz-bar .mjz-touch{display:none}' +
+      '#mjz-bar .mjz-status{display:none}#mjz-bar.mjz-idle>*{display:none!important}' +
+      '#mjz-bar.mjz-idle>.mjz-status{display:inline-block!important;opacity:.7;font-size:12px}' +
+      '#mjz-info{position:fixed;right:12px;bottom:70px;z-index:2147483647;max-width:min(420px,90vw);white-space:pre-wrap;' +
+      'padding:12px;border-radius:12px;background:rgba(20,20,24,.95);color:#fff;font:12px/1.5 ui-monospace,monospace}' +
+      '#mjz-info[hidden]{display:none!important}' +
       '@media (pointer:coarse){#mjz-bar{gap:6px;padding:8px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}' +
       '#mjz-bar button{min-width:44px;height:44px;line-height:44px;font-size:16px}' +
       '#mjz-bar .mjz-touch{display:inline-block}#mjz-bar .mjz-mouse{display:none}}' +
@@ -171,7 +199,7 @@
 
     bar = document.createElement('div');
     bar.id = 'mjz-bar';
-    bar.hidden = true;
+    bar.className = 'mjz-idle';
     pct = document.createElement('span');
     pct.className = 'mjz-pct';
     pct.textContent = '100%';
@@ -182,7 +210,17 @@
     fingerBtn = btn('', 'What one finger does on the image', function () { setFingerMove(!fingerMove); });
     fingerBtn.classList.add('mjz-touch');
     setFingerMove(fingerMove);
+    statusBtn = btn('Zoom: no editor found', 'Tap to see what the zoom script sees on this page', function () {
+      info.hidden = !info.hidden;
+      if (!info.hidden) info.textContent = report();
+    });
+    statusBtn.classList.add('mjz-status');
+    info = document.createElement('div');
+    info.id = 'mjz-info';
+    info.hidden = true;
+    document.documentElement.appendChild(info);
     bar.append(
+      statusBtn,
       btn('−', 'Zoom out ( - )', function () { zoomAt(s / STEP); }),
       pct,
       btn('+', 'Zoom in ( + )', function () { zoomAt(s * STEP); }),
@@ -379,7 +417,7 @@
       var found = findEditor();
       if (found) {
         stage = found.stage; clip = found.clip; s = 1; tx = 0; ty = 0;
-        bar.hidden = false;
+        setIdle(false);
         apply();
       }
     } else if (s !== 1 && stage.style.getPropertyValue('scale') !== String(s)) {

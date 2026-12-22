@@ -5,6 +5,7 @@ Deep zoom (up to 1600%) and pan for Midjourney's image editor on midjourney.com,
 ## Controls (while the editor is open)
 - **Ctrl + mouse wheel over the image** (or a trackpad pinch): zoom in and out toward the cursor. Plain scrolling is left alone.
 - **Space + drag** or **middle-mouse drag**: move around the zoomed image (nothing gets painted while moving)
+- **Double-press a mouse thumb button** (back/forward) over the zoomed photo: back to normal size
 - **+ / −** keys: zoom in / out, **0**: back to normal size
 - Toolbar in the bottom-right corner: −, zoom %, +, Fit. Click the % to jump to 400%.
 

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Midjourney Editor Zoom
-// @version      1.5.0
+// @version      1.6.0
 // @description  Deep zoom (up to 1600%) and pan for Midjourney's image editor, plus pinch-to-zoom on iPad, so you can mask and erase fine details.
 // @match        https://www.midjourney.com/*
 // @match        https://midjourney.com/*
@@ -20,7 +20,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.5.0';
+  var VERSION = '1.6.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -355,6 +355,25 @@
   ['pointerdown', 'mousedown'].forEach(function (t) { window.addEventListener(t, onDown, true); });
   ['pointermove', 'mousemove'].forEach(function (t) { window.addEventListener(t, onMove, true); });
   ['pointerup', 'pointercancel', 'mouseup'].forEach(function (t) { window.addEventListener(t, onUp, true); });
+  // Mouse side (thumb) buttons: while zoomed in over the photo, double-press either one to go back
+  // to normal size. Single presses there are held back so they don't leave the page by accident.
+  var lastSide = 0, sideHeld = false;
+  ['mousedown', 'pointerdown', 'mouseup', 'pointerup', 'auxclick'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (e.button !== 3 && e.button !== 4) return;
+      var down = type === 'pointerdown' || type === 'mousedown';
+      // Once a press started while zoomed, hold back the rest of it too (even after Fit),
+      // or its release would still go "back" a page.
+      if (!(sideHeld && !down) && (!stage || s <= 1 || !overEditor(e))) return;
+      block(e);
+      if (type === 'auxclick') sideHeld = false;
+      if (type !== 'pointerdown') return;
+      sideHeld = true;
+      var now = Date.now();
+      if (now - lastSide < 450) { lastSide = 0; reset(); } else lastSide = now;
+    }, true);
+  });
+
   window.addEventListener('auxclick', function (e) { if (e.button === 1 && overEditor(e)) block(e); }, true);
   window.addEventListener('click', function (e) { if (spaceDown && overEditor(e)) block(e); }, true);
 

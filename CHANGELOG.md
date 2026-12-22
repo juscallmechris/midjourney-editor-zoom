@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.0
+- Mouse thumb (back/forward) buttons: while zoomed in, double-press either one over the photo to go back to normal size. While zoomed, single presses over the photo no longer leave the page. When not zoomed in, they work as usual.
+
 ## 1.5.0
 - PC: zooming now needs Ctrl + mouse wheel over the photo (a trackpad pinch also works). A plain wheel scrolls as usual. Ctrl + wheel elsewhere on the page still zooms the whole page.
 

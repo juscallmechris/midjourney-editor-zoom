@@ -5,7 +5,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.4.0';
+  var VERSION = '1.5.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -234,7 +234,7 @@
     pct.textContent = '100%';
     var help = document.createElement('span');
     help.className = 'mjz-help';
-    help.textContent = 'Wheel: zoom · Space+drag: move';
+    help.textContent = 'Ctrl+wheel: zoom · Space+drag: move';
     help.classList.add('mjz-mouse');
     fingerBtn = btn('', 'What one finger does on the image', function () { setFingerMove(!fingerMove); });
     fingerBtn.classList.add('mjz-touch');
@@ -278,7 +278,9 @@
   function block(e) { e.preventDefault(); e.stopImmediatePropagation(); }
 
   window.addEventListener('wheel', function (e) {
-    if (!overEditor(e)) return;
+    // Ctrl + wheel (or a trackpad pinch, which Chrome reports as Ctrl + wheel) zooms the photo.
+    // A plain wheel is left to Midjourney.
+    if (!(e.ctrlKey || e.metaKey) || !overEditor(e)) return;
     block(e);
     // Trackpads send many small deltas; mouse wheels send big ones.
     var d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;

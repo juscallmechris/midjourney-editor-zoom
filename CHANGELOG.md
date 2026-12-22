@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.0
+- PC: zooming now needs Ctrl + mouse wheel over the photo (a trackpad pinch also works). A plain wheel scrolls as usual. Ctrl + wheel elsewhere on the page still zooms the whole page.
+
 ## 1.4.0
 - Brush size: slider plus ◦ / ● buttons in the toolbar, and [ / ] keys on PC. It drives Midjourney's own brush size control, which appears after tapping Select.
 - Before: hold the button (or hold \ on PC) to see the original photo in place, with the selection hidden.

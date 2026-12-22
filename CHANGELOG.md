@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+- A plain mouse wheel over the photo now scrolls the page like anywhere else (Midjourney no longer grabs it). Only Ctrl + wheel zooms the photo.
+- No more magnifying-glass cursor over the photo. The Select brush cursor is unchanged.
+
 ## 1.6.0
 - Mouse thumb (back/forward) buttons: while zoomed in, double-press either one over the photo to go back to normal size. While zoomed, single presses over the photo no longer leave the page. When not zoomed in, they work as usual.
 

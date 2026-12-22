@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Midjourney Editor Zoom
-// @version      1.6.0
+// @version      1.7.0
 // @description  Deep zoom (up to 1600%) and pan for Midjourney's image editor, plus pinch-to-zoom on iPad, so you can mask and erase fine details.
 // @match        https://www.midjourney.com/*
 // @match        https://midjourney.com/*

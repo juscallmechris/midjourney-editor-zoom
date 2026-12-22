@@ -5,7 +5,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.6.0';
+  var VERSION = '1.7.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -107,6 +107,10 @@
   // ---------- applying the zoom ----------
   function apply() {
     if (!stage) return;
+    if (!stage.hasAttribute('data-mjz-stage')) {
+      document.querySelectorAll('[data-mjz-stage]').forEach(function (el) { el.removeAttribute('data-mjz-stage'); });
+      stage.setAttribute('data-mjz-stage', '');
+    }
     if (s === 1 && tx === 0 && ty === 0) {
       stage.style.removeProperty('translate');
       stage.style.removeProperty('scale');
@@ -223,7 +227,9 @@
       '@media (pointer:coarse){#mjz-bar{gap:6px;padding:8px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}' +
       '#mjz-bar button{min-width:44px;height:44px;line-height:44px;font-size:16px}' +
       '#mjz-bar .mjz-touch{display:inline-block}#mjz-bar .mjz-mouse{display:none}}' +
-      '.mjz-grab,.mjz-grab *{cursor:grab!important}.mjz-grabbing,.mjz-grabbing *{cursor:grabbing!important}';
+      // No magnifying-glass cursor over the photo (zooming is Ctrl + wheel now). Canvases keep the brush cursor.
+      '[data-mjz-stage] img,img[data-mjz-stage],[data-mjz-stage] a,[data-mjz-stage] div{cursor:default!important}' +
+      'html.mjz-grab,html.mjz-grab *{cursor:grab!important}html.mjz-grabbing,html.mjz-grabbing *{cursor:grabbing!important}';
     document.documentElement.appendChild(css);
 
     bar = document.createElement('div');
@@ -280,7 +286,12 @@
   window.addEventListener('wheel', function (e) {
     // Ctrl + wheel (or a trackpad pinch, which Chrome reports as Ctrl + wheel) zooms the photo.
     // A plain wheel is left to Midjourney.
-    if (!(e.ctrlKey || e.metaKey) || !overEditor(e)) return;
+    if (!overEditor(e)) return;
+    if (!(e.ctrlKey || e.metaKey)) {
+      // Plain wheel over the photo: keep Midjourney from grabbing it, so the page scrolls normally.
+      e.stopImmediatePropagation();
+      return;
+    }
     block(e);
     // Trackpads send many small deltas; mouse wheels send big ones.
     var d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;

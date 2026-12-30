@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.0
+- Update check: every 15 minutes the script compares itself with the newest version on GitHub. If a newer one exists, an orange "Update" banner appears at the top of Midjourney; click it to install. (Tampermonkey and Userscripts also keep updating in the background on their own schedule.)
+
 ## 1.7.0
 - A plain mouse wheel over the photo now scrolls the page like anywhere else (Midjourney no longer grabs it). Only Ctrl + wheel zooms the photo.
 - No more magnifying-glass cursor over the photo. The Select brush cursor is unchanged.

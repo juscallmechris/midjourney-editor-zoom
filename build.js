@@ -16,7 +16,9 @@ ${matches}
 // @run-at       document-idle
 // @inject-into  content
 // @noframes
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @connect      raw.githubusercontent.com
 // @updateURL    ${RAW}/midjourney-editor-zoom.meta.js
 // @downloadURL  ${RAW}/midjourney-editor-zoom.user.js
 // ==/UserScript==

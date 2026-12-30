@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Midjourney Editor Zoom
-// @version      1.7.0
+// @version      1.8.0
 // @description  Deep zoom (up to 1600%) and pan for Midjourney's image editor, plus pinch-to-zoom on iPad, so you can mask and erase fine details.
 // @match        https://www.midjourney.com/*
 // @match        https://midjourney.com/*
@@ -8,7 +8,9 @@
 // @run-at       document-idle
 // @inject-into  content
 // @noframes
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @connect      raw.githubusercontent.com
 // @updateURL    https://raw.githubusercontent.com/juscallmechris/midjourney-editor-zoom/main/dist/midjourney-editor-zoom.meta.js
 // @downloadURL  https://raw.githubusercontent.com/juscallmechris/midjourney-editor-zoom/main/dist/midjourney-editor-zoom.user.js
 // ==/UserScript==
@@ -20,7 +22,7 @@
   if (window.__mjZoomLoaded) return;
   window.__mjZoomLoaded = true;
 
-  var VERSION = '1.7.0';
+  var VERSION = '1.8.0';
   var MIN = 1, MAX = 16, STEP = 1.25;
   var MIN_CANVAS_AREA = 120000; // ignore thumbnails and small canvases
 
@@ -927,6 +929,54 @@
     }
   }
 
+
+  // ---------- update check ----------
+  // Every 15 minutes (at most), compare with the newest version on GitHub. If there's a newer one,
+  // show a small "Update" banner; clicking it opens the install page in Tampermonkey / Userscripts.
+  var RAW = 'https://raw.githubusercontent.com/juscallmechris/midjourney-editor-zoom/main/dist/';
+  function newer(a, b) {
+    a = a.split('.').map(Number); b = b.split('.').map(Number);
+    for (var i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); }
+    return false;
+  }
+  function getText(url, cb) {
+    var gm = (typeof GM !== 'undefined' && GM && GM.xmlHttpRequest) ? GM.xmlHttpRequest :
+      (typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null);
+    if (gm) {
+      gm({ method: 'GET', url: url, onload: function (r) { if (r.status === 200) cb(r.responseText); } });
+    } else {
+      fetch(url, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (x) { if (x) cb(x); }).catch(function () {});
+    }
+  }
+  function showUpdate(v) {
+    if (document.getElementById('mjz-update')) return;
+    var a = document.createElement('a');
+    a.id = 'mjz-update';
+    a.href = RAW + 'midjourney-editor-zoom.user.js';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = 'Midjourney Editor Zoom ' + v + ' is ready · Update';
+    a.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:10px 16px;' +
+      'border-radius:20px;background:#e8533f;color:#fff;font:600 13px/1 system-ui,sans-serif;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.4)';
+    a.addEventListener('click', function () { setTimeout(function () { a.remove(); }, 500); });
+    document.documentElement.appendChild(a);
+  }
+  function checkUpdate() {
+    var last = 0;
+    try { last = +localStorage.getItem('mjz-update-check') || 0; } catch (_) {}
+    if (Date.now() - last < 15 * 60 * 1000) {
+      try { var known = localStorage.getItem('mjz-update-latest'); if (known && newer(known, VERSION)) showUpdate(known); } catch (_) {}
+      return;
+    }
+    try { localStorage.setItem('mjz-update-check', String(Date.now())); } catch (_) {}
+    getText(RAW + 'midjourney-editor-zoom.meta.js?t=' + Date.now(), function (txt) {
+      var m = txt.match(/@version\s+([\d.]+)/);
+      if (!m) return;
+      try { localStorage.setItem('mjz-update-latest', m[1]); } catch (_) {}
+      if (newer(m[1], VERSION)) showUpdate(m[1]);
+    });
+  }
+
   function fullTick() { tick(); extrasTick(); positionBar(); }
 
   function start() {
@@ -935,6 +985,8 @@
     setInterval(fullTick, 700);
     window.addEventListener('resize', function () { if (stage && s > 1) { clampPan(); apply(); } });
     console.log('[Midjourney Editor Zoom] v' + VERSION + ' loaded');
+    checkUpdate();
+    setInterval(checkUpdate, 15 * 60 * 1000 + 5000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
